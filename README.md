@@ -4,6 +4,10 @@
 
 Die Karte zeigt Gebäude, Verkehrsbauwerke und Luftbilder in Nordrhein-Westfalen und Bayern. In NRW kommen Katasterdaten aus dem aktuellen ALKIS-Dienst des Landes hinzu. In Bayern zeigt die Karte vereinfachte Gebäudeumrisse aus der Webkarte Vektor. Je nach Region stehen unterschiedliche Ebenen und Suchfunktionen zur Verfügung.
 
+## Große Kartenausschnitte
+
+Die Karte lädt Gebäude, Stützmauern und Fahrbahnränder in NRW bei großen Ausschnitten in Teilflächen. Sie beginnt in der Mitte und zeigt beim Laden der Gebäude den Fortschritt an. Ein Stern an einer Ebenenzahl bedeutet, dass die Daten unvollständig sind. Bei einem Ausfall kannst du mit **Daten neu laden** den Abruf wiederholen. Der Export kennzeichnet eine noch laufende oder unvollständige Abfrage mit `truncated: true`.
+
 ## Düsseldorf damals und heute
 
 Zoome in ein Viertel und schalte unter **Düsseldorf · 2020** die Gebäude, die Flurstücke oder beides ein. Mit **Gebäude · heute** kannst du die heutigen Umrisse darüberlegen. Die historischen Umrisse erscheinen dann orange gestrichelt. Die Luftbilder stammen unabhängig davon aus dem aktuellen Bilddienst.

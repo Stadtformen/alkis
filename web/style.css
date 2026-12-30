@@ -68,3 +68,7 @@ aside{width:328px;overflow:auto;display:flex;flex-direction:column;padding:17px 
   .cityOverview #archiveLayers label{min-height:26px}
   .cityOverview #status{padding-block:8px}
 }
+
+#layers small.partial{color:#a03916;font-weight:650}
+#layers small.partial::after{content:" *"}
+#mapLoading{left:50%;bottom:96px;transform:translateX(-50%);padding:7px 12px;width:max-content;max-width:90%;pointer-events:none;background:#102b2ce8;color:#fff;font-size:12px;font-weight:550;font-variant-numeric:tabular-nums}

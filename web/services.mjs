@@ -173,23 +173,107 @@ async function tunnelRail(box,signal){
   return {type:'FeatureCollection',features,truncated:[lines,stops,structures].some(d=>d.truncated)};
 }
 
+// The NRW WFS returns complete features, even when only a corner intersects
+// the BBOX. Keep one copy per ALKIS ID, never clip polygons at tile edges.
+const inNRW=([w,s,e,n])=>regionAt((w+e)/2,(s+n)/2)==='NW';
+const area=([w,s,e,n])=>(e-w)*(n-s);
+function grid([w,s,e,n],size){
+  const boxes=[];
+  for(let x=Math.floor(w/size)*size;x<e;x+=size){
+    for(let y=Math.floor(s/size)*size;y<n;y+=size){
+      const box=[Math.max(w,x),Math.max(s,y),Math.min(e,x+size),Math.min(n,y+size)];
+      if(box[2]>box[0]&&box[3]>box[1])boxes.push(box);
+    }
+  }
+  // Start at the map centre. The API determines the state from each box centre.
+  const dist=([a,b,c,d])=>Math.hypot(a+c-w-e,b+d-s-n);
+  return boxes.sort((a,b)=>dist(a)-dist(b));
+}
+function halves([w,s,e,n]){
+  const x=(w+e)/2,y=(s+n)/2;
+  return e-w>=n-s?[[w,s,x,n],[x,s,e,n]]:[[w,s,e,y],[w,y,e,n]];
+}
+
+const tiledLayers={gebaeude:'Gebäude',mauern:'Stützmauern',fahrbahn:'Fahrbahnränder'};
+async function nrwObjects(box,layer,query,signal,read,cache,progress){
+  // Small views and selective WFS filters normally fit into one request.
+  // Avoid a grid of empty queries when looking for individual functions.
+  const broad=!query?.codes?.length&&!query?.underground;
+  const buildings=layer==='gebaeude';
+  const size=buildings?800:1600;
+  const cells=broad&&area(box)>(buildings?1000000:4000000)?grid(box,size):[box];
+  const queue=cells.every(inNRW)?cells:[box];
+  const objects=new Map();
+  let next=0,covered=0,problem='',lastError;
+  const result=()=>({type:'FeatureCollection',features:[...objects.values()],
+    truncated:!!problem,returned:objects.size,warning:problem});
+  async function worker(){
+    while(next<queue.length){
+      signal?.throwIfAborted();
+      const bounds=queue[next++];
+      const key=layer+':'+bbox(bounds);
+      const cached=broad&&cache.get(key);
+      const fresh=cached&&Date.now()-cached.time<180000;
+      let data;
+      try{
+        data=fresh?cached.data:await read(bounds);
+        signal?.throwIfAborted();
+      }catch(error){
+        signal?.throwIfAborted();
+        lastError=error;
+        if(queue.length===1)throw error;
+        problem=tiledLayers[layer]+' teilweise geladen. Bitte die Karte neu laden.';
+        continue;
+      }
+      if(data.truncated){
+        // Dense neighbourhoods can exceed the paging cap even within a tile.
+        const children=halves(bounds);
+        if(queue.length<127&&Math.max(bounds[2]-bounds[0],bounds[3]-bounds[1])>100&&children.every(inNRW)){
+          queue.push(...children);
+          continue;
+        }
+        problem=tiledLayers[layer]+' teilweise geladen. Bitte weiter hineinzoomen.';
+      }else if(broad&&queue.length>1&&!fresh){
+        cache.set(key,{data,time:Date.now()});
+        if(cache.size>64)cache.delete(cache.keys().next().value);
+      }
+      if(queue.length===1)return problem?{...data,warning:problem}:data;
+      for(const f of data.features)objects.set(f.id,f);
+      covered+=area(bounds);
+      if(covered<area(box))progress?.(result,covered/area(box));
+    }
+  }
+  // Three building requests at most. Each optional road or wall layer
+  // uses one sequential worker and the normal WFS page size.
+  const workers=Array.from({length:Math.min(queue.length,buildings?3:1)},worker);
+  const [single]=await Promise.all(workers);
+  if(single)return single;
+  if(!covered&&lastError)throw lastError;
+  return result();
+}
+
 // The unmodified web directory is the static site. Only viewer.py opts into its own API.
 export function services(local){
+  const cache=new Map();
   return {
-    async objects(box,layer,signal,query){
+    clearObjectCache(){cache.clear()},
+    async objects(box,layer,signal,query,progress){
       if(layer==='tunnelbahn')return tunnelRail(box,signal);
-      if(layer==='gebaeude'){
-        await loadRegions();
-        if(regionAt((box[0]+box[2])/2,(box[1]+box[3])/2)==='BY'){
-          if(query?.underground||query?.codes?.length)throw Error('Die Webkarte unterstützt keine ALKIS-Filter.');
-          return buildings(box,signal);
-        }
+      const read=async bounds=>{
+        if(!local)return fetchLayer(bounds,layer,signal,query);
+        const params=new URLSearchParams({bbox:bbox(bounds),layer});
+        if(query?.underground)params.set('ofl','1200');
+        if(query?.codes?.length)params.set('codes',query.codes.join(','));
+        return (await request('/api/objects?'+params,{signal})).json();
+      };
+      if(!Object.hasOwn(tiledLayers,layer))return read(box);
+      await loadRegions();
+      if(layer==='gebaeude'&&regionAt((box[0]+box[2])/2,(box[1]+box[3])/2)==='BY'){
+        if(query?.underground||query?.codes?.length)throw Error('Die Webkarte unterstützt keine ALKIS-Filter.');
+        return buildings(box,signal);
       }
-      if(!local)return fetchLayer(box,layer,signal,query);
-      const params=new URLSearchParams({bbox:bbox(box),layer});
-      if(query?.underground)params.set('ofl','1200');
-      if(query?.codes.length)params.set('codes',query.codes.join(','));
-      return request('/api/objects?'+params,{signal}).then(r=>r.json());
+      if(!inNRW(box)||box[2]-box[0]>5000||box[3]-box[1]>5000)return read(box);
+      return nrwObjects(box,layer,query,signal,read,cache,progress);
     },
     async photo(box,width,height,signal){
       await loadRegions();

@@ -149,12 +149,18 @@ function display(item){
   if(id===oid('0yJrf'))return 'KIT · Notausgang';
   return p.name||(p.layer==='verkehr'&&p.code==='1870'?'Tunnel / Unterführung':p.kind);
 }
+// Tiled requests repeatedly add features. Reuse measurements while their
+// immutable source objects are alive, including across pans to nearby views.
+const shapes=new WeakMap();
 function projectData(){
   entries=[];
   for(const [key,data] of Object.entries(layersData)){
     for(const f of data.features){
-      const layer=layers.find(l=>l.source===key&&acceptsCode(l.key,f.properties.code));
-      entries.push({f,layer,shape:parts(f.geometry),...measures(f.geometry)});
+      if(!shapes.has(f)){
+        const layer=layers.find(l=>l.source===key&&acceptsCode(l.key,f.properties.code));
+        shapes.set(f,{f,layer,shape:parts(f.geometry),...measures(f.geometry)});
+      }
+      entries.push(shapes.get(f));
     }
   }
   entries.sort((a,b)=>layers.indexOf(a.layer)-layers.indexOf(b.layer)||b.size-a.size);
@@ -168,7 +174,8 @@ function refresh(){
     const issue=errors[l.key]||errors[l.source];
     const loaded=data&&!data.zoomIn&&!(l===build&&data.stationsOnly);
     l.counter.textContent=issue?'!':loaded?count:enabled(l)&&waiting?'…':'–';
-    l.counter.title=issue||(l===rail?'ATKIS-Streckenachsen und Haltestellenpunkte mit Tunnelbezug':l===station?'Gebäude mit Funktion 3094. Mehrere Gebäude können zu einem Bahnhof gehören.':'Objekte mit überlappendem Begrenzungsrahmen');
+    l.counter.classList.toggle('partial',!!data?.truncated&&!waiting);
+    l.counter.title=issue||data?.warning||(l===rail?'ATKIS-Streckenachsen und Haltestellenpunkte mit Tunnelbezug':l===station?'Gebäude mit Funktion 3094. Mehrere Gebäude können zu einem Bahnhof gehören.':'Objekte mit überlappendem Begrenzungsrahmen');
   }
   const wide=usePlan();
   panel.classList.toggle('cityOverview',wide&&wantsShelters());
@@ -185,13 +192,14 @@ function refresh(){
   hint.hidden=!hint.textContent;
   visible=inView.filter(a=>enabled(a.layer));
   $('total').textContent=visible.length;
-  const incomplete=Object.values(layersData).some(d=>d.truncated);
+  const incomplete=Object.values(layersData).find(d=>d.truncated);
+  const warning=incomplete?.warning||(incomplete?'Unvollständige Auswahl. Bitte weiter hineinzoomen.':'');
   const issue=Object.values(errors)[0];
   const state=inArchive()?(visible.some(a=>!historical(a.layer))?'2020 + heute':'Düsseldorf · 2020'):region==='BY'?'Bayern · ATKIS':enabled(rail)?'NRW · ALKIS + ATKIS':'NRW · ALKIS';
   $('state').textContent=waiting?'Lädt …':issue?'Daten fehlen':incomplete?'Teilauswahl':local?'Lokale XML':state;
   $('status').className=waiting?'busy':issue||incomplete?'warn':'';
-  $('state').title=issue||'';
-  if(!waiting&&(issue||incomplete))message(issue||'Mehr als 2.000 Quellobjekte. Bitte weiter hineinzoomen.');
+  $('state').title=issue||warning;
+  if(!waiting&&(issue||incomplete))message(issue||warning);
   details();inventory();draw();
 }
 function hashchange(){
@@ -223,6 +231,7 @@ function resize(now=false){
   ctx.setTransform(dpr,0,0,dpr,0,0);setScale();schedule(now);
 }
 function schedule(now=false){
+  $('mapLoading').hidden=true;
   clearTimeout(timer);controller?.abort();revision++;waiting=true;
   const next=regionAt(x,y);
   if(next!==region){
@@ -244,10 +253,11 @@ function schedule(now=false){
 async function load(){
   const ref=revision;
   controller=new AbortController();
-  const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(60000)]);
+  const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(150000)]);
   const box=view().box;
   const ratio=Math.min(1.5,2048/Math.max(w,h));
   const jobs=[];
+  let lastPreview=-Infinity;
   errors={};
   if(!local&&!region)errors.region='Die Kartenmitte liegt außerhalb von NRW und Bayern.';
   if(!local&&region){
@@ -264,10 +274,21 @@ async function load(){
       // Skip the general building query when only the station layer is visible.
       const stationsOnly=key==='gebaeude'&&!enabled(build)&&enabled(station);
       const query=stationsOnly&&!filters.length?filterFor(key,['3094']):queries.get(key);
-      jobs.push(api.objects(box,key,signal,query).then(async data=>{
+      const preview=(snapshot,ratio)=>{
+        if(revision!==ref)return;
+        if(key==='gebaeude'){
+          $('mapLoading').hidden=false;
+          $('mapLoading').textContent='Gebäude laden · '+Math.floor(100*ratio)+' % der Fläche';
+        }
+        if(performance.now()-lastPreview<1400)return;
+        lastPreview=performance.now();
+        layersData[key]={...snapshot(),truncated:true,loading:ref,stationsOnly};
+        projectData();refresh();
+      };
+      jobs.push(api.objects(box,key,signal,query,preview).then(async data=>{
         if(revision!==ref)return;
         if(stationsOnly)data.stationsOnly=true;
-        // A broad city view may hit the 2,000-building cap before any station.
+        // Preserve the station overlay if a building tile failed or hit a limit.
         if(key==='gebaeude'&&data.truncated&&!stationsOnly&&enabled(station)){
           try{
             const extra=await api.objects(box,key,signal,{...query,codes:['3094']});
@@ -279,7 +300,13 @@ async function load(){
         }
         if(revision!==ref)return;
         layersData[key]=data;projectData();refresh();
-      }).catch(e=>{if(revision===ref){delete layersData[key];errors[key]=e.message}}));
+      }).catch(e=>{
+        if(revision!==ref)return;
+        if(layersData[key]?.loading!==ref)delete layersData[key];
+        errors[key]=e.message;
+      }).finally(()=>{
+        if(key==='gebaeude'&&revision===ref)$('mapLoading').hidden=true;
+      }));
     }
   }
   if(region&&!usePlan()&&!isWide()&&$('photo').checked){
@@ -316,7 +343,7 @@ function setTab(list){
 }
 function inventory(){
   const q=$('filter').value.toLowerCase(),items=$('items');items.replaceChildren();
-  const found=visible.filter(a=>[a.f.id,a.layer.title,display(a),...Object.values(a.f.properties)].join(' ').toLowerCase().includes(q));
+  const found=!q?visible.slice():visible.filter(a=>[a.f.id,a.layer.title,display(a),...Object.values(a.f.properties)].join(' ').toLowerCase().includes(q));
   if(!found.length)el('p',waiting?'Objekte werden geladen …':'Keine passenden Objekte.',items);
   if(wantsShelters())found.sort((a,b)=>(a.f.properties.nummer||Infinity)-(b.f.properties.nummer||Infinity));
   for(const a of found.slice(0,200)){
@@ -492,7 +519,7 @@ function save(rows){
   const payload={type:'FeatureCollection',crs:{type:'name',properties:{name:'urn:ogc:def:crs:EPSG::25832'}},
     source:local?'Lokale WFS-Datei':sources.join(' / '),
     ...(by?{attribution:byAttribution+(buildings?' · '+webMapAttribution:'')}:{}),
-    truncated:Object.values(layersData).some(d=>d.truncated),features:rows.map(r=>r.f)};
+    truncated:waiting||Object.keys(errors).some(k=>k!=='dop')||Object.values(layersData).some(d=>d.truncated),features:rows.map(r=>r.f)};
   const link=document.createElement('a');
   link.href=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}));
   link.download=(rows.length===1?rows[0].f.id:local?'WFS-Import':by?'Stadtform-Bayern':'ALKIS-NRW')+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),3000);
@@ -628,7 +655,10 @@ function draw(){
 function coordinates([a,b]){$('coords').textContent='E '+a.toFixed(2)+'   N '+b.toFixed(2)}
 function hits([u,v]){
   ctx.save();ctx.resetTransform();ctx.lineWidth=11;
-  const row=hitAreas.filter(a=>ctx.isPointInStroke(a.path,u,v)||a.poly&&ctx.isPointInPath(a.path,u,v,'evenodd'));
+  const [e,n]=view().invert([u,v]),gap=11/scale;
+  const area=[e-gap,n-gap,e+gap,n+gap];
+  const row=hitAreas.filter(({a,path,poly})=>intersects(a.box,area)&&
+    (ctx.isPointInStroke(path,u,v)||poly&&ctx.isPointInPath(path,u,v,'evenodd')));
   ctx.restore();
   const priority=({a})=>a.f.properties.layer==='bahnhalt'?-1:a.size;
   return row.sort((a,b)=>priority(a)-priority(b)||a.a.f.id.localeCompare(b.a.f.id)).map(({a})=>a.f.id);
@@ -752,7 +782,7 @@ $('place').onchange=()=>{
 };
 $('center').onclick=hashchange;
 $('credit').onclick=()=>$('credits').showModal();
-$('refresh').onclick=()=>schedule(true);
+$('refresh').onclick=()=>{api.clearObjectCache();schedule(true)};
 $('photo').onchange=()=>{draw();if($('photo').checked)schedule(true)};
 $('opacity').oninput=draw;
 $('pick').onclick=()=>setTab(false);$('list').onclick=()=>setTab(true);
