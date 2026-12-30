@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="de" data-source="nrw">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://www.wfs.nrw.de https://www.wms.nrw.de https://ogc-api.nrw.de https://geoservices.bayern.de https://vtod1.bayernwolke.de; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stadtform ALKIS · NRW und Bayern</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header>
+  <div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="9" fill="#115849"/><path d="M6 22 17 28 30 21M6 17 17 23 30 16M6 12 17 18 30 11 19 6Z" fill="none" stroke="#bafdd5" stroke-width="1.8" stroke-linejoin="round"/></svg>Stadtform <b>ALKIS</b></div>
+  <form id="search" role="search">
+    <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.8"/><path d="m15 15 6 6"/></svg>
+    <input id="query" type="search" autocomplete="off" placeholder="Ort, UTM oder Adresse in NRW" aria-label="Ort oder UTM-Koordinaten in NRW und Bayern, Adresse in NRW">
+    <button aria-label="Suchen" title="Suchen">↵</button><div id="results" hidden></div>
+  </form>
+  <button id="open" class="action"><svg viewBox="0 0 24 24"><path d="M4 13v6h16v-6M12 15V3m-5 5 5-5 5 5"/></svg>XML öffnen</button>
+  <button id="save" class="action main"><svg viewBox="0 0 24 24"><path d="M4 16v4h16v-4M12 3v12m-5-5 5 5 5-5"/></svg>Export</button>
+</header>
+<main>
+<section id="map" aria-label="Karte">
+  <canvas tabindex="0" aria-label="Karte für NRW und Bayern. Zum Verschieben ziehen oder Pfeiltasten verwenden. Plus und Minus zoomen."></canvas>
+  <div id="presets" class="card">
+    <select id="place" aria-label="Kartenausschnitt">
+      <option value="start">Düsseldorf · Rheinknie</option>
+      <option value="kit">KIT · Kunst im Tunnel</option>
+      <option value="gabel">Gabelung am Rondell</option>
+      <option value="garage">Tiefgarage Dammstraße</option>
+      <option value="stadttor">Stadttor · Südportal</option>
+      <option value="ubahn">U · Innenstadt Düsseldorf</option>
+      <option value="kreuzung">U · Kreuzung der Linien</option>
+      <option value="heine">U · Heinrich-Heine-Allee</option>
+      <option value="oberbilk">U · Oberbilk S</option>
+      <option value="bunker2020">Schutzbunker · 2020</option>
+      <option value="kataster2020">Kataster · Flingern 2020</option>
+      <option value="augsburg">Augsburg · Rathausplatz</option>
+      <option value="muenchen">München · Marienplatz</option>
+      <option value="custom" hidden>Eigener Ausschnitt</option>
+    </select>
+    <button id="center" title="Ausschnitt zurücksetzen" aria-label="Ausschnitt zurücksetzen"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 1v6m0 10v6M1 12h6m10 0h6"/></svg></button>
+  </div>
+  <div class="tools card">
+    <button id="plus" aria-label="Vergrößern" title="Vergrößern">+</button>
+    <button id="minus" aria-label="Verkleinern" title="Verkleinern">−</button>
+    <button id="measure" aria-label="Strecke messen" title="Strecke messen" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="m3 16 13-13 5 5-13 13zM7 12l2 2m1-5 3 3m0-6 2 2"/></svg></button>
+    <button id="link" aria-label="Kartenlink kopieren" title="Kartenlink kopieren"><svg viewBox="0 0 24 24"><path d="M13 6 15 4a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0m0 4-2 2a4 4 0 1 1-6-6l4-4a4 4 0 0 1 6 0M9 15l6-6"/></svg></button>
+  </div>
+  <div id="info" role="status" hidden></div>
+  <div id="ruler" class="card" hidden><span></span><button id="back" title="Punkt zurück">↶</button><button id="done">Fertig</button></div>
+  <button class="card" id="toggle">Ebenen &amp; Objekt</button>
+  <div class="foot">
+    <span id="coords"></span>
+    <span id="sources">© <a href="https://www.bkg.bund.de" target="_blank" rel="noopener">BKG</a> (2026) · <a href="https://www.govdata.de/dl-de/by-2-0" target="_blank" rel="noopener">dl-de/by-2-0</a> · <a href="https://sgx.geodatenzentrum.de/web_public/gdz/datenquellen/datenquellen_vg_nuts.pdf" target="_blank" rel="noopener">Grenzen vereinfacht</a><span id="townCredit" hidden> · <a href="https://sgx.geodatenzentrum.de/web_public/gdz/datenquellen/datenquellen_gn250.pdf" target="_blank" rel="noopener">Ortsauswahl</a></span></span>
+    <button id="credit" aria-label="Datenquellen, Lizenzen und Datenschutz">Geobasis NRW</button>
+  </div>
+</section>
+<aside>
+  <div class="row heading"><h1>Kartenebenen</h1><button id="refresh" title="Daten neu laden" aria-label="Daten neu laden"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button><button id="close" aria-label="Schließen">×</button></div>
+  <div id="layers"></div>
+  <section id="archive" aria-label="Historisches Kataster Düsseldorf" hidden>
+    <div class="row"><strong>Düsseldorf · 2020</strong><button id="shelters" title="Alle acht Einträge von 2020 zeigen">Schutzbunker ↗</button></div>
+    <div id="archiveLayers"></div><p id="archiveHint" hidden></p>
+  </section>
+  <p id="byInfo" hidden>Die Webkarte zeigt vereinfachte Gebäude. ATKIS zeigt Brücken und Tunnel meist als Linien. Angaben zur Tieflage fehlen.</p>
+  <div id="criteria" role="group" aria-label="Objektfilter">
+    <div class="row"><strong>Objektfilter</strong><button id="clearCriteria" hidden>Zurücksetzen</button></div>
+    <label><input id="underground" type="checkbox" value="1200">Unterirdische Objekte <small>1200</small></label>
+    <label><input id="includeTunnels" type="checkbox" value="1870">Tunnel und Unterführungen <small>1870</small></label>
+    <details id="functions">
+      <summary>Gebäudefunktionen <span id="chosen">Alle</span></summary>
+      <label><input type="checkbox" value="3094">U-Bahnhofsgebäude <small>3094</small></label>
+      <label><input type="checkbox" value="3070">Sicherheit und Ordnung <small>3070</small></label>
+      <label><input type="checkbox" value="3074">Schutzbunker <small>3074</small></label>
+      <label><input type="checkbox" value="2465">Tiefgaragen <small>2465 / 2100</small></label>
+    </details>
+    <p id="filterHint" role="status" hidden></p>
+  </div>
+  <div id="base" class="row"><label><input id="photo" type="checkbox" checked><span id="photoText">Orthofoto</span></label><input type="range" min="0" max="100" value="86" aria-label="Helligkeit des Orthofotos" id="opacity"></div>
+  <div class="tabs"><button class="active" id="pick">Auswahl</button><button id="list">Objekte <span id="total"></span></button></div>
+  <div id="details" aria-live="polite"></div>
+  <div id="inventory" hidden><input type="search" id="filter" placeholder="Name, Art oder ID filtern" aria-label="Objekte filtern"><div id="items"></div></div>
+  <div id="status"><i></i><span id="state">Karte wird geladen</span><a href="https://github.com/Stadtformen/alkis" target="_blank" rel="noopener noreferrer" title="Quellcode und Lizenz auf GitHub">GPLv3</a><span>EPSG:25832</span></div>
+</aside>
+</main>
+<dialog id="credits">
+ <form method="dialog"><div class="row"><h2>Datenquellen &amp; Datenschutz</h2><button aria-label="Schließen">×</button></div>
+ <p>GitHub Pages liefert die Webanwendung und das Archiv aus. Die Landesdienste erhalten den angefragten Kartenausschnitt und gegebenenfalls die eingegebene NRW-Adresse. XML-Dateien bleiben im Browser. Bei aktivem Luftbild wird auch der Ausschnitt der importierten Daten angefragt. <a href="https://github.com/Stadtformen/alkis#datenschutz" target="_blank" rel="noopener noreferrer">Datenschutzhinweise</a></p>
+ <p><strong>NRW</strong> · ALKIS, ATKIS Basis-DLM, Adressen und Orthofotos von Geobasis NRW, <a href="https://www.govdata.de/dl-de/zero-2-0" target="_blank" rel="noopener">dl-de/zero-2-0</a>.</p>
+ <p><strong>Düsseldorf · 2020</strong> · <a href="https://www.opengeodata.nrw.de/produkte/geobasis/lk/hist/hist_gru_vereinfacht_gpkg/2020/" target="_blank" rel="noopener">Historische Grundrissdaten</a> von Geobasis NRW, dl-de/zero-2-0. Die Stadtkarte fasst Nutzungsflächen zusammen. Das Orthofoto zeigt einen neueren Stand. Die damalige Gebäudefunktion sagt nichts über die heutige Eignung als Schutzraum aus.</p>
+ <p><strong>Bayern</strong> · ATKIS Basis-DLM, Webkarte Vektor und DOP20. Geobasisdaten · <a href="https://www.geodaten.bayern.de/" target="_blank" rel="noopener">Bayerische Vermessungsverwaltung</a> (Daten verändert), <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>.</p>
+ <p><a href="https://geodaten.bayern.de/odd/m/3/pdf/webvektor_nutzungshinweise.pdf" target="_blank" rel="noopener">Webkarte Vektor</a> · © GeoBasis-DE / BKG 2022 (Daten verändert), dl-de/by-2-0 · <a href="https://www.statistik.bayern.de/" target="_blank" rel="noopener">Bayerisches Landesamt für Statistik</a> · Zentrales Haltestellenverzeichnis (zHV) des DELFI e.V.</p>
+ <p>Orte und Grenzen für NRW und Bayern ausgewählt, gerundet und vereinfacht. © <a href="https://www.bkg.bund.de" target="_blank" rel="noopener">BKG</a> (2026) · <a href="https://www.govdata.de/dl-de/by-2-0" target="_blank" rel="noopener">dl-de/by-2-0</a> · Datenquellen <a href="https://sgx.geodatenzentrum.de/web_public/gdz/datenquellen/datenquellen_gn250.pdf" target="_blank" rel="noopener">GN250</a> und <a href="https://sgx.geodatenzentrum.de/web_public/gdz/datenquellen/datenquellen_vg_nuts.pdf" target="_blank" rel="noopener">VG250</a>.</p>
+ </form>
+</dialog>
+<dialog id="import">
+ <form method="dialog"><div class="row"><h2>WFS-Datei öffnen</h2><button aria-label="Schließen">×</button></div>
+ <p>Originale WFS-Antwort in EPSG:25832, bis 24 MiB. Deine Datei bleibt auf diesem Rechner. Bei aktivem Orthofoto erhält der jeweilige Landesdienst die Koordinaten des Bildausschnitts.</p>
+ <label>Objektart<select id="type"><option value="verkehr">Verkehrsbauwerke</option><option value="gebaeude">Gebäude</option><option value="fahrbahn">Straßenanlagen</option><option value="mauern">Stützmauern</option><option value="bauteil">Bauteile</option><option value="transport">Transportanlagen</option><option value="speicher">Speicherbauwerke</option><option value="gleis">Gleise</option></select></label>
+ <input id="file" type="file" accept=".xml,.gml,application/xml,text/xml">
+ <p id="fileerror" role="alert"></p>
+ <button type="button" class="main action" id="read">In Karte öffnen</button></form>
+</dialog>
+<dialog id="export">
+ <form method="dialog"><div class="row"><h2>Geometrie exportieren</h2><button aria-label="Schließen">×</button></div>
+ <p>JSON mit Koordinaten in Metern, EPSG:25832. Der Ausschnitt begrenzt die Auswahl. WFS-Konturen bleiben vollständig. Bayerische Gebäudeflächen können an Kachelgrenzen geteilt sein.</p>
+ <button class="main action" id="one">Auswahl</button><button class="action" id="all">Alle sichtbaren Objekte</button></form>
+</dialog>
+</body></html>

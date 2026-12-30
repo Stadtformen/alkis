@@ -1,0 +1,52 @@
+name: Stadtform ALKIS auf GitHub Pages
+
+"on":
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  artifact:
+    name: Statische Dateien prüfen und verpacken
+    if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Nur freigegebene statische Dateien zulassen
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(find web ! -type d ! -type f -print -quit)"
+          find web -type f | LC_ALL=C sort | diff -u <(cut -c67- web.sha256) -
+          sha256sum --strict --check --quiet web.sha256
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: web/
+          include-hidden-files: false
+          retention-days: 1
+
+  deploy:
+    name: GitHub Pages bereitstellen
+    needs: artifact
+    if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Geprüftes Artefakt veröffentlichen
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
